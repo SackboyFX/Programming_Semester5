@@ -5,6 +5,7 @@ from checker import Checker, rulecheck, savecheck, summarize, writeback, collect
 import pandas as pd
 import io
 import datetime
+from themes import THEMES, theme_css
 
 
 model = None            # the uploaded IFC model
@@ -16,12 +17,9 @@ report_bytes = None     # the finished Excel report, built in the background aft
 ifc_bytes = None        # the finished checked IFC, built in the background after the check
 sitelocation = "03 Neu"
 
-# Colours: bold accents on grey tones
-ACCENT = "#2D5BFF"      # electric blue: buttons, step numbers
-PASS_C = "#1FA463"      # green
-FAIL_C = "#E5383B"      # red
-INK = "#1E2126"         # near-black: header, headings
-GREY = "#6B7079"        # secondary text
+# Look of the app: "tactical", "cybernetic", "riso", "pastel-noir" or "holo" (see themes.py)
+THEME = "tactical"
+T = THEMES[THEME]
 
 ######################################################### All Functions come here ###############################################################
 
@@ -89,23 +87,23 @@ def show_results():
 
         # key figures
         with ui.row().classes("w-full gap-4 no-wrap"):
-            kpi("Elements checked", len(statuses), INK)
-            kpi("Passed", len(statuses) - failed, PASS_C)
-            kpi("Failed", failed, FAIL_C)
-            kpi("Rules", len(results), ACCENT)
+            kpi("Elements checked", len(statuses), T["ink"])
+            kpi("Passed", len(statuses) - failed, T["pass"])
+            kpi("Failed", failed, T["fail"])
+            kpi("Rules", len(results), T["accent2"])
 
         # summary: one row per rule
-        with ui.card().classes("w-full p-0 shadow-none border border-gray-200"):
+        with ui.card().classes("pc-card w-full p-0"):
             make_table(summarize(results)).classes("w-full").props("flat")
 
         # downloads: start disabled with a spinner, enabled by build_files() when the files are ready
         section_title("04", "Downloads")
         with ui.row().classes("gap-3"):
-            report_button = ui.button("Report (Excel)", icon="table_view", on_click=download_report).props("unelevated loading").classes("px-5")
-            ifc_button = ui.button("Checked IFC", icon="view_in_ar", on_click=download_ifc).props("unelevated loading").classes("px-5")
+            report_button = ui.button("Report (Excel)", icon="table_view", on_click=download_report).props("unelevated loading").classes("pc-btn px-5")
+            ifc_button = ui.button("Checked IFC", icon="view_in_ar", on_click=download_ifc).props("unelevated loading").classes("pc-btn px-5")
             report_button.disable()
             ifc_button.disable()
-        ui.label("Red = rule failed, green = all passed. In BIMvision: Groups → “PsetCheck FAIL” → Hide unselected.").classes("text-sm").style(f"color:{GREY}")
+        ui.label("In the IFC: red = rule failed, green = all passed. In BIMvision: Groups → “PsetCheck FAIL” → Hide unselected.").classes("pc-muted text-sm")
 
         # details: the full table of one rule
         section_title("05", "Details per rule")
@@ -153,7 +151,7 @@ def download_ifc():
 def generatetable(dftable):
     table_area.clear()          # remove the old table
     with table_area:            # "everything created in here goes into the box"
-        with ui.card().classes("w-full p-0 shadow-none border border-gray-200"):
+        with ui.card().classes("pc-card w-full p-0"):
             make_table(dftable).classes("w-full max-h-[480px]").props("flat virtual-scroll")
 
 
@@ -165,40 +163,44 @@ def make_table(df):
     return table
 
 def section_title(number, text):
-    with ui.row().classes("items-baseline gap-3 mt-6"):
-        ui.label(number).classes("text-sm font-bold tracking-widest").style(f"color:{ACCENT}")
-        ui.label(text).classes("text-xl font-bold").style(f"color:{INK}")
+    with ui.row().classes("items-baseline gap-3 mt-8"):
+        ui.label(number).classes("pc-label text-sm")
+        ui.label(text).classes("pc-display text-3xl")
 
 def kpi(label, value, colour):
-    with ui.card().classes("flex-1 p-4 shadow-none border border-gray-200").style(f"border-top: 4px solid {colour}"):
-        ui.label(str(value)).classes("text-3xl font-bold").style(f"color:{colour}")
-        ui.label(label).classes("text-sm").style(f"color:{GREY}")
+    with ui.card().classes("pc-card flex-1 p-4"):
+        bar = T["kpi_bar"] or colour       # coloured strip on top (a gradient in the holo theme)
+        ui.element("div").classes("pc-kpi-bar").style(f"background:{bar}")
+        ui.label(str(value)).classes("pc-display text-5xl").style(f"color:{colour}")
+        ui.label(label).classes("pc-label text-xs").style(f"color:{T['muted']}")
 
 def step_card(number, title, hint):
-    card = ui.card().classes("flex-1 p-5 shadow-none border border-gray-200")
+    card = ui.card().classes("pc-card flex-1 p-5")
     with card:
         with ui.row().classes("items-center gap-3"):
-            ui.label(number).classes("text-white text-sm font-bold rounded px-2 py-1").style(f"background:{ACCENT}")
-            ui.label(title).classes("text-lg font-bold").style(f"color:{INK}")
-        ui.label(hint).classes("text-sm").style(f"color:{GREY}")
+            ui.label(number).classes("pc-label text-xs px-2 py-1").style(
+                f"background:{T['accent']}; color:{T['on_accent']}; border-radius:{T['radius']}")
+            ui.label(title).classes("pc-display text-2xl")
+        ui.label(hint).classes("pc-muted text-sm")
     return card
 
 
 
 ######################################################### All UI, NICEGUI comes here ###############################################################
 
-ui.colors(primary=ACCENT, positive=PASS_C, negative=FAIL_C)
-ui.query("body").style("background:#F1F2F4")
+ui.colors(primary=T["accent"], positive=T["pass"], negative=T["fail"])
+ui.dark_mode(T["dark"])
+ui.add_head_html(theme_css(T))
 
 #Header bar
-with ui.header().classes("items-center px-8 py-3").style(f"background:{INK}"):
-    ui.label("■").classes("text-2xl").style(f"color:{ACCENT}")
-    ui.label("PsetCheck").classes("text-xl font-bold text-white tracking-tight")
-    ui.label("IFC property check").classes("text-sm").style("color:#9BA0A8")
+with ui.header().classes("pc-header items-center px-8 py-3"):
+    ui.label("PSETCHECK" if T["upper"] else "PsetCheck").classes("pc-display text-3xl").style(f"color:{T['header_fg']}")
+    ui.label("IFC property check").classes("pc-label text-xs").style(f"color:{T['header_muted']}")
     ui.space()
-    ui.label(f"Site: {sitelocation}").classes("text-sm").style("color:#9BA0A8")
+    ui.label(f"Site: {sitelocation}").classes("pc-label text-xs").style(f"color:{T['header_muted']}")
 
 with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
+    ui.element("div").classes("pc-pattern w-full")   # decorative strip, only in themes that have one
 
     #Step 1: the two uploads side by side
     section_title("01", "Files")
@@ -206,15 +208,15 @@ with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
         with step_card("IFC", "Model", "The IFC to check"):
             ui.upload(on_upload=load_ifc, on_rejected=reject_ifc, auto_upload=True
                       ).props("accept=.ifc flat bordered").classes("w-full")
-            ifc_status = ui.label("No model yet").classes("text-sm font-medium").style(f"color:{GREY}")
+            ifc_status = ui.label("No model yet").classes("pc-muted text-sm")
         with step_card("XLSX", "Rules", "Rules Excel with a sheet “Rules”"):
             ui.upload(on_upload=load_excel_ruleset, on_rejected=reject_excel_ruleset, auto_upload=True
                       ).props("accept=.xlsx flat bordered").classes("w-full")
-            rules_status = ui.label("No rules yet").classes("text-sm font-medium").style(f"color:{GREY}")
+            rules_status = ui.label("No rules yet").classes("pc-muted text-sm")
 
     #Step 2: the check
     section_title("02", "Check")
-    check_button = ui.button("Run check", icon="play_arrow", on_click=runcheck).props("unelevated size=lg").classes("w-full py-3 text-base")
+    check_button = ui.button("Run check", icon="play_arrow", on_click=runcheck).props("unelevated size=lg").classes("pc-btn w-full py-3 text-base")
 
     #Empty boxes, filled after a check
     results_area = ui.column().classes("w-full gap-3")    # key figures, summary, downloads, rule picker
