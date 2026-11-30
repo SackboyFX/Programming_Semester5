@@ -242,6 +242,42 @@ def _get_group(model, name):
     return ifcopenshell.api.group.add_group(model, name=name)
 
 
+def collect_by_element(rulecheck_results):
+    """Turns the results per rule into results per element.
+
+    rulecheck_results: the dict returned by rulecheck() {sheet name: DataFrame}.
+    Returns {GUID: {rule name: result text, ...}, ...}, e.g.
+    {"1qHw...": {"2 allowed Kostenteiler": "PASS", "4 range Volumen (m3)": "FAIL (value: 0.0)"}}
+    """
+    collected = {}
+
+    for sheet_name, df in rulecheck_results.items():   #every rule (= every sheet of the report)
+        for index, row in df.iterrows():                #every element checked by that rule
+            guid = row["GUID"]
+
+            if guid not in collected:                   #first time we see this element: give it an empty dict
+                collected[guid] = {}
+
+            #PASS and the error texts are clear on their own. For FAIL and "Not a number" the value shows WHY.
+            if row["Check"] in ("FAIL", "Not a number"):
+                collected[guid][sheet_name] = f"{row['Check']} (value: {row['Value']})"
+            else:
+                collected[guid][sheet_name] = str(row["Check"])
+
+    return collected
+
+
+def element_status(rule_results):
+    """Overall status of ONE element from its results {rule name: result text}.
+
+    "PASS" if every rule passed, otherwise "FAIL (x of y)" with the number of rules that did not pass.
+    """
+    not_passed = sum(1 for result in rule_results.values() if result != "PASS")
+    if not_passed == 0:
+        return "PASS"
+    return f"FAIL ({not_passed} of {len(rule_results)})"
+
+
 def writeback(checker, rulecheck_results, pset_name="PsetCheck", colour=True, groups=True):
     """Writes the check results back into the model as one Pset per element.
 
@@ -270,22 +306,8 @@ def writeback(checker, rulecheck_results, pset_name="PsetCheck", colour=True, gr
     if colour:
         colour_styles = {status: _get_colour_style(model, status) for status in STATUS_COLOURS}
 
-    #Step 1: collect the results per element instead of per rule.
-    #collected = {GUID: {rule name: result text, ...}, ...}
-    collected = {}
-
-    for sheet_name, df in rulecheck_results.items():   #every rule (= every sheet of the report)
-        for index, row in df.iterrows():                #every element checked by that rule
-            guid = row["GUID"]
-
-            if guid not in collected:                   #first time we see this element: give it an empty dict
-                collected[guid] = {}
-
-            #PASS and the error texts are clear on their own. For FAIL and "Not a number" the value shows WHY.
-            if row["Check"] in ("FAIL", "Not a number"):
-                collected[guid][sheet_name] = f"{row['Check']} (value: {row['Value']})"
-            else:
-                collected[guid][sheet_name] = str(row["Check"])
+    #Step 1: collect the results per element instead of per rule (see collect_by_element).
+    collected = collect_by_element(rulecheck_results)
 
     #Elements per status, for the groups at the end
     by_status = {"PASS": [], "FAIL": []}
@@ -294,12 +316,7 @@ def writeback(checker, rulecheck_results, pset_name="PsetCheck", colour=True, gr
     for guid, rule_results in collected.items():
         element = model.by_guid(guid)
 
-        #Status: count every rule that did not pass.
-        not_passed = sum(1 for result in rule_results.values() if result != "PASS")
-        if not_passed == 0:
-            status = "PASS"
-        else:
-            status = f"FAIL ({not_passed} of {len(rule_results)})"
+        status = element_status(rule_results)   #"PASS" or e.g. "FAIL (2 of 5)"
 
         #Status first, so it is the first line in the viewer. Then the rules.
         properties = {"Status": status}
