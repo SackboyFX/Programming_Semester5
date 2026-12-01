@@ -17,8 +17,8 @@ report_bytes = None     # the finished Excel report, built in the background aft
 ifc_bytes = None        # the finished checked IFC, built in the background after the check
 sitelocation = "03 Neu"
 
-# Look of the app: "tactical", "cybernetic", "riso", "pastel-noir" or "holo" (see themes.py)
-THEME = "tactical"
+# Look of the app: "noir" (pink only on clickable things) or "pastel-noir" (first version) – see themes.py
+THEME = "noir"
 T = THEMES[THEME]
 
 ######################################################### All Functions come here ###############################################################
@@ -90,7 +90,7 @@ def show_results():
             kpi("Elements checked", len(statuses), T["ink"])
             kpi("Passed", len(statuses) - failed, T["pass"])
             kpi("Failed", failed, T["fail"])
-            kpi("Rules", len(results), T["accent2"])
+            kpi("Rules", len(results), T.get("rules_colour", T["accent2"]))
 
         # summary: one row per rule
         with ui.card().classes("pc-card w-full p-0"):
@@ -179,7 +179,7 @@ def step_card(number, title, hint):
     with card:
         with ui.row().classes("items-center gap-3"):
             ui.label(number).classes("pc-label text-xs px-2 py-1").style(
-                f"background:{T['accent']}; color:{T['on_accent']}; border-radius:{T['radius']}")
+                f"background:{T.get('badge_bg', T['accent'])}; color:{T.get('badge_fg', T['on_accent'])}; border-radius:{T['radius']}")
             ui.label(title).classes("pc-display text-2xl")
         ui.label(hint).classes("pc-muted text-sm")
     return card
@@ -200,7 +200,6 @@ with ui.header().classes("pc-header items-center px-8 py-3"):
     ui.label(f"Site: {sitelocation}").classes("pc-label text-xs").style(f"color:{T['header_muted']}")
 
 with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
-    ui.element("div").classes("pc-pattern w-full")   # decorative strip, only in themes that have one
 
     #Step 1: the two uploads side by side
     section_title("01", "Files")
