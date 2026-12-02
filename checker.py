@@ -1,6 +1,7 @@
 import operator
 
 import ifcopenshell
+import ifcopenshell.ifcopenshell_wrapper
 import ifcopenshell.api.pset
 import ifcopenshell.api.style
 import ifcopenshell.api.group
@@ -9,10 +10,10 @@ import pandas as pd
 
 
 class Checker:
-    """Runs property checks on all IfcElements below one IfcSite.
+    """Runs property checks on the IfcElements of a model: all of them, or only those below one IfcSite.
 
-    The site and its elements are looked up ONCE in __init__.
-    Every check method then loops over self.elements and returns a DataFrame.
+    The elements are looked up ONCE in __init__.
+    Every check method then loops over them (or over a filtered part, see filter_elements) and returns a DataFrame.
     """
 
     #Maps the conditional (text, e.g. from the rule Excel) to the comparison function.
@@ -26,13 +27,17 @@ class Checker:
         "!=": operator.ne,
     }
 
-    def __init__(self, model, ifcsite_name: str):
+    def __init__(self, model, ifcsite_name=None):
         self.model = model                      #the opened IFC model (ifcopenshell.file)
-        self.ifcsite_name = ifcsite_name        #e.g. "03 Neu"
-        self.elements = self._get_elements()    #all IfcElements below the site, collected once
+        self.ifcsite_name = ifcsite_name        #e.g. "03 Neu", or None / "All" for the whole model
+        self.elements = self._get_elements()    #all IfcElements to check, collected once
 
     def _get_elements(self):
-        """Find the site by name and return all IfcElements below it ([] if the site doesn't exist)."""
+        """All IfcElements of the model, or only those below the named site ([] if that site doesn't exist)."""
+        #No site chosen: check the whole model
+        if not self.ifcsite_name or self.ifcsite_name == "All":
+            return list(self.model.by_type("IfcElement"))
+
         sites = [x for x in self.model.by_type("IfcSite") if x.Name == self.ifcsite_name]
 
         #Check if Site Exists:
@@ -44,6 +49,43 @@ class Checker:
 
         inside = ifcopenshell.util.element.get_decomposition(site)  #All elements under the site.
         return [e for e in inside if e.is_a("IfcElement")]          #Only physical elements, as a list.
+
+    def _parse_classes(self, text):
+        """Turns a cell like "IfcCourse; IfcKerb" into a list of IFC class names.
+
+        Empty cell (NaN/None/"") → []. Unknown names (typos like "IfcBaum") are reported and left out.
+        Upper/lower case doesn't matter: "ifccourse" becomes "IfcCourse".
+        """
+        if text is None or pd.isna(text) or str(text).strip() == "":
+            return []
+
+        schema = ifcopenshell.ifcopenshell_wrapper.schema_by_name(self.model.schema_identifier)
+        classes = []
+        for name in str(text).split(";"):
+            name = name.strip()
+            if not name:
+                continue
+            try:
+                classes.append(schema.declaration_by_name(name).name())   #correct spelling from the IFC schema
+            except RuntimeError:
+                print(f"Warning: '{name}' is not an IFC class in {self.model.schema_identifier}. Ignored.")
+        return classes
+
+    def filter_elements(self, include=None, exclude=None):
+        """Only the elements a rule should check.
+
+        include: e.g. "IfcCourse; IfcEarthworksFill" → only these classes (subclasses count too). Empty = all.
+        exclude: e.g. "IfcGeographicElement" → all except these. Empty = nothing excluded.
+        """
+        include_classes = self._parse_classes(include)
+        exclude_classes = self._parse_classes(exclude)
+
+        elements = self.elements
+        if include_classes:
+            elements = [e for e in elements if any(e.is_a(c) for c in include_classes)]
+        if exclude_classes:
+            elements = [e for e in elements if not any(e.is_a(c) for c in exclude_classes)]
+        return elements
 
     def _get_value(self, element, pset: str, property: str):
         """The shared gates of every check: does the Pset exist, does the property exist?
@@ -64,7 +106,7 @@ class Checker:
 
         return psets[pset][property], None
 
-    def check_allowed(self, pset: str, property: str, allowed_values: str):
+    def check_allowed(self, pset: str, property: str, allowed_values: str, elements=None):
         """PASS if the property value is in allowed_values."""
         results = []
 
@@ -72,7 +114,10 @@ class Checker:
         #so "A;B" and "A; B" both work. str() makes sure a single number in the cell doesn't crash split().
         split_allowed_values = [v.strip() for v in str(allowed_values).split(";")]
 
-        for i in self.elements:
+        if elements is None:            #no filtered list given: check every element
+            elements = self.elements
+
+        for i in elements:
             value, error = self._get_value(i, pset, property)
 
             if error: #if error contains any value other than None, it means the Pset or property does not exist, so it automatically fills in error in the Check column.
@@ -84,7 +129,7 @@ class Checker:
 
         return pd.DataFrame(results)
 
-    def check_type(self, pset: str, property: str, data_type: str):
+    def check_type(self, pset: str, property: str, data_type: str, elements=None):
         """PASS if the property value has the expected data type (e.g. float, str)."""
         results = []
         data_type = str(data_type).lower() #str() so an empty cell (NaN) doesn't crash. This minimizes errors from mistypes as Float or Int
@@ -94,7 +139,10 @@ class Checker:
             print("Error: Data Type check failed. Data Type must be one of the following: str, float, int")
             return None
 
-        for i in self.elements:
+        if elements is None:            #no filtered list given: check every element
+            elements = self.elements
+
+        for i in elements:
             value, error = self._get_value(i, pset, property)
 
             if error:
@@ -106,7 +154,7 @@ class Checker:
 
         return pd.DataFrame(results)
 
-    def check_range(self, pset: str, property: str, conditional: str, compare_value: float):
+    def check_range(self, pset: str, property: str, conditional: str, compare_value: float, elements=None):
         """PASS if the comparison 'value <conditional> compare_value' is True (e.g. value > 0)."""
 
         #Check if the conditional is valid (the keys of OPERATIONS are the allowed conditionals):
@@ -117,7 +165,10 @@ class Checker:
         compare = self.OPERATIONS[conditional]  #e.g. operator.gt for ">"
         results = []
 
-        for i in self.elements:
+        if elements is None:            #no filtered list given: check every element
+            elements = self.elements
+
+        for i in elements:
             value, error = self._get_value(i, pset, property)
 
             if error:
@@ -139,6 +190,7 @@ class Checker:
 def rulecheck(checker, ruleset):
     """Runs every rule of the ruleset through the checker.
 
+    Optional columns "include" / "exclude" limit a rule to certain IFC classes (see Checker.filter_elements).
     Returns the result tables as a dict {sheet name: DataFrame} (useful later for the UI).
     """
     results = {}
@@ -147,18 +199,24 @@ def rulecheck(checker, ruleset):
         check = row["check"]
         excel_row = index + 2  #Excel starts at 1 and row 1 is the header, so the first rule is Excel row 2
 
+        #Which elements this rule applies to. row.get: older rule files without these columns still work.
+        elements = checker.filter_elements(row.get("include"), row.get("exclude"))
+
         if check == "allowed":
-            df = checker.check_allowed(row["pset"], row["property"], row["value"])
+            df = checker.check_allowed(row["pset"], row["property"], row["value"], elements)
         elif check == "type":
-            df = checker.check_type(row["pset"], row["property"], row["value"])
+            df = checker.check_type(row["pset"], row["property"], row["value"], elements)
         elif check == "range":
-            df = checker.check_range(row["pset"], row["property"], row["operator"], row["value"])
+            df = checker.check_range(row["pset"], row["property"], row["operator"], row["value"], elements)
         else:
             print(f"Error: Rule in Excel row {excel_row} has an unknown check '{check}'. Skipped.")
             continue
 
         #None = the check rejected the rule (invalid data type or operator). Nothing to write.
-        if df is None or df.empty:
+        if df is None:
+            continue
+        if df.empty:
+            print(f"Note: Rule in Excel row {excel_row} matched no elements (check include/exclude). Skipped.")
             continue
 
         #Excel sheet names: max. 31 characters and none of these: [ ] : * ? / \

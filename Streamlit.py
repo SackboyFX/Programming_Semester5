@@ -15,7 +15,7 @@ checker = None          # the Checker of the last check
 results = None          # the results of the last check {sheet name: DataFrame}
 report_bytes = None     # the finished Excel report, built in the background after the check
 ifc_bytes = None        # the finished checked IFC, built in the background after the check
-sitelocation = "03 Neu"
+sitelocation = "All"     # "All" = whole model, or the name of one IfcSite (picked in the app after the upload)
 
 # Look of the app: "noir" (pink only on clickable things) or "pastel-noir" (first version) – see themes.py
 THEME = "noir"
@@ -30,8 +30,17 @@ async def load_ifc(document):
     model = ifcopenshell.file.from_string(data.decode())    # IFC is text: decode the bytes and open the model directly from memory
     ifc_name = document.file.name
     sites = [s.Name for s in model.by_type("IfcSite")]
-    ifc_status.set_text(f"{ifc_name} · {len(model.by_type('IfcElement'))} elements · sites: {', '.join(sites)}")
+    ifc_status.set_text(f"{ifc_name} · {len(model.by_type('IfcElement'))} elements")
+
+    #Site picker: "All" plus every site of this model
+    site_select.set_options(["All"] + sites, value="All")
+    site_select.set_visibility(True)
     print("A file arrived:", ifc_name)
+
+#Site picker: remember which site to check
+def pick_site(event):
+    global sitelocation
+    sitelocation = event.value or "All"
 
 #IFC Upload: Reject Upload Function
 async def reject_ifc(document):
@@ -84,6 +93,7 @@ def show_results():
     results_area.clear()
     with results_area:
         section_title("03", "Results")
+        ui.label("Whole model" if sitelocation == "All" else f"Site: {sitelocation}").classes("pc-muted text-sm")
 
         # key figures
         with ui.row().classes("w-full gap-4 no-wrap"):
@@ -196,8 +206,6 @@ ui.add_head_html(theme_css(T))
 with ui.header().classes("pc-header items-center px-8 py-3"):
     ui.label("PSETCHECK" if T["upper"] else "PsetCheck").classes("pc-display text-3xl").style(f"color:{T['header_fg']}")
     ui.label("IFC property check").classes("pc-label text-xs").style(f"color:{T['header_muted']}")
-    ui.space()
-    ui.label(f"Site: {sitelocation}").classes("pc-label text-xs").style(f"color:{T['header_muted']}")
 
 with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
 
@@ -208,6 +216,9 @@ with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
             ui.upload(on_upload=load_ifc, on_rejected=reject_ifc, auto_upload=True
                       ).props("accept=.ifc flat bordered").classes("w-full")
             ifc_status = ui.label("No model yet").classes("pc-muted text-sm")
+            site_select = ui.select(["All"], value="All", label="Site to check", on_change=pick_site
+                                    ).classes("w-full").props("outlined dense")
+            site_select.set_visibility(False)     # appears after the IFC upload
         with step_card("XLSX", "Rules", "Rules Excel with a sheet “Rules”"):
             ui.upload(on_upload=load_excel_ruleset, on_rejected=reject_excel_ruleset, auto_upload=True
                       ).props("accept=.xlsx flat bordered").classes("w-full")
