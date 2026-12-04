@@ -143,9 +143,9 @@ async function main() {
   const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1, 2, 1.5); scene.add(sun);
   const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1e6);
   // Navigation like Rhino's perspective viewport: right drag rotates, Shift + right drag pans,
-  // Ctrl + right drag zooms, the wheel zooms towards the cursor; left mouse is only for clicking elements.
+  // Ctrl + right drag zooms, the wheel zooms towards the cursor; left drag pans, a left click selects an element.
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.mouseButtons = { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+  controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: -1, RIGHT: THREE.MOUSE.ROTATE };   // left drag pans, a left click (no drag) still selects
   controls.zoomToCursor = true;
   controls.screenSpacePanning = true;
   controls.rotateSpeed = 0.9;
