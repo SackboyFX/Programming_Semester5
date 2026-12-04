@@ -1,3 +1,4 @@
+import base64
 from nicegui import ui, app, run
 import ifcopenshell
 import ifcopenshell.util.element
@@ -256,6 +257,10 @@ ui.add_head_html(theme_css(T))
 with ui.header().classes("pc-header items-center px-8 py-3"):
     ui.label("PSETCHECK" if T["upper"] else "PsetCheck").classes("pc-display text-3xl").style(f"color:{T['header_fg']}")
     ui.label("IFC property check").classes("pc-label text-xs").style(f"color:{T['header_muted']}")
+    ui.space()
+    #own logo, white, right side of the header (embedded as data, so no extra file route is needed)
+    _logo = base64.b64encode((Path(__file__).parent / "assets" / "logo_white.png").read_bytes()).decode()
+    ui.html(f'<img src="data:image/png;base64,{_logo}" alt="Mike" style="height:34px;width:auto;display:block">')
 
 with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
 
