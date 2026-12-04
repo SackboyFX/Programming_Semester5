@@ -24,6 +24,7 @@
   button.chip:hover { border-color:var(--accent); }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin:0 4px 0 2px; vertical-align:0; }
   .spacer { flex:1; }
+  .seg { display:flex; gap:6px; pointer-events:auto; }
   #panel { position:absolute; top:60px; right:12px; bottom:12px; width:320px; background:var(--panel);
            border:1px solid var(--border); border-radius:18px; padding:18px; overflow:auto; display:none; }
   #panel h2 { margin:0 0 2px; font-size:16px; font-weight:600; }
@@ -44,16 +45,17 @@
   <div id="loading"><div id="loadtext">Loading model …</div><div id="progress"><div></div></div></div>
 
   <div class="bar">
-    <span class="chip" id="stats">–</span>
-    <span class="chip"><span class="dot" style="background:var(--fail)"></span>FAIL <b id="nfail">0</b></span>
-    <span class="chip"><span class="dot" style="background:var(--pass)"></span>PASS <b id="npass">0</b></span>
+    <div class="seg" role="group" aria-label="Filter">
+      <button class="chip on" data-show="all">Show all</button>
+      <button class="chip" data-show="PASS"><span class="dot" style="background:var(--pass)"></span>Only pass</button>
+      <button class="chip" data-show="FAIL"><span class="dot" style="background:var(--fail)"></span>Only fail</button>
+    </div>
     <span class="spacer"></span>
-    <button class="chip" id="onlyfail">Only failures</button>
-    <button class="chip" id="fit">Fit view</button>
+    <button class="chip" id="fit" title="Zoom extents (Home)">Fit view</button>
   </div>
 
   <div id="panel"><button id="close" title="Close">×</button><div id="info"></div></div>
-  <div class="hint">Rotate: left mouse · Pan: right mouse · Zoom: wheel · Click an element for its results</div>
+  <div class="hint">Rotate: right mouse · Pan: Shift + right mouse · Zoom: wheel or Ctrl + right mouse · Click: element · Arrows rotate, Shift + arrows pan, Home fits</div>
 
   <script type="module" src="./viewer.js"></script>
 </body>

@@ -142,7 +142,18 @@ async function main() {
   scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(1, 2, 1.5); scene.add(sun);
   const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1e6);
+  // Navigation like Rhino's perspective viewport: right drag rotates, Shift + right drag pans,
+  // Ctrl + right drag zooms, the wheel zooms towards the cursor; left mouse is only for clicking elements.
   const controls = new OrbitControls(camera, renderer.domElement);
+  controls.mouseButtons = { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+  controls.zoomToCursor = true;
+  controls.screenSpacePanning = true;
+  controls.rotateSpeed = 0.9;
+  // OrbitControls turns Shift + rotate into pan by itself; Ctrl must become zoom, so swap the button before it sees the event
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    controls.mouseButtons.RIGHT = (e.ctrlKey || e.metaKey) && !e.shiftKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
+  }, { capture: true });
+  renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
   // Draw only when something changed (camera moved, click, toggle) instead of 60 times a second: saves CPU/GPU
   const render = () => renderer.render(scene, camera);
   controls.addEventListener('change', render);
@@ -166,7 +177,10 @@ async function main() {
 
   function fit() {
     // camera distance so the whole bounding sphere fits into the view
-    const sphere = new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere());
+    const box = new THREE.Box3();
+    for (const mesh of Object.values(meshes)) if (mesh.visible) box.expandByObject(mesh);
+    if (box.isEmpty()) box.setFromObject(model);
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
     const r = sphere.radius || 10;
     const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
     controls.target.copy(sphere.center);
@@ -180,9 +194,6 @@ async function main() {
   t.shown = performance.now();
   $('loading').style.display = 'none';
 
-  const secs = (t.shown - t.start) / 1000;
-  $('stats').innerHTML = `<b>${fmt(elements)}</b> elements · <b>${fmt(Math.round(triangles))}</b> triangles · loaded in <b>${secs.toFixed(1)} s</b>`;
-  $('nfail').textContent = fmt(counts.FAIL); $('npass').textContent = fmt(counts.PASS);
   window.__psetcheck = {
     elements, triangles: Math.round(triangles), counts,
     fetch: t.fetched - t.start, parse: t.parsed - t.fetched, geometry: t.geometry - t.parsed, display: t.shown - t.geometry, total: t.shown - t.start,
@@ -232,7 +243,7 @@ async function main() {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;   // it was a drag, not a click
     pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const targets = Object.entries(meshes).filter(([k, mesh]) => mesh.visible && !(onlyFail && k !== 'FAIL')).map(([, mesh]) => mesh);
+    const targets = Object.values(meshes).filter((mesh) => mesh.visible);
     const hit = raycaster.intersectObjects(targets, false)[0];
     window.__psetcheck.lastHit = hit ? hit.object.userData.ids[hit.face.a] : null;
     showElement(hit ? hit.object.userData.ids[hit.face.a] : null);
@@ -240,16 +251,44 @@ async function main() {
   $('close').onclick = () => showElement(null);
   $('fit').onclick = fit;
 
-  // "Only failures": passed and unchecked elements become faint ghosts
-  let onlyFail = false;
-  $('onlyfail').onclick = () => {
-    onlyFail = !onlyFail; $('onlyfail').classList.toggle('on', onlyFail);
-    for (const key of ['PASS', 'NONE']) {
-      const mat = materials[key]; if (!mat) continue;
-      mat.transparent = onlyFail; mat.opacity = onlyFail ? 0.08 : 1; mat.depthWrite = !onlyFail; mat.needsUpdate = true;
+  // Filter: show everything, or only one status — the other colour disappears completely
+  let shown = 'all';
+  document.querySelectorAll('[data-show]').forEach((btn) => btn.onclick = () => {
+    shown = btn.dataset.show;
+    document.querySelectorAll('[data-show]').forEach((b) => b.classList.toggle('on', b === btn));
+    for (const [key, mesh] of Object.entries(meshes)) mesh.visible = shown === 'all' || key === shown;
+    if (highlight) {   // close the panel if the selected element is now hidden
+      const r = results[window.__psetcheck.lastHit];
+      if (shown !== 'all' && statusKey(r) !== shown) showElement(null);
     }
     render();
-  };
+  });
+
+  // Keyboard like Rhino: arrows rotate, Shift + arrows pan, Page Up / Down zoom, Home = zoom extents
+  const sph = new THREE.Spherical(), off = new THREE.Vector3();
+  addEventListener('keydown', (e) => {
+    const step = THREE.MathUtils.degToRad(5);
+    off.copy(camera.position).sub(controls.target);
+    if (e.key === 'Home') { fit(); return; }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      off.multiplyScalar(e.key === 'PageUp' ? 0.85 : 1 / 0.85);
+    } else if (e.key.startsWith('Arrow')) {
+      if (e.shiftKey) {
+        const d = off.length() * 0.05, right = new THREE.Vector3(), up = new THREE.Vector3();
+        camera.matrix.extractBasis(right, up, new THREE.Vector3());
+        const move = new THREE.Vector3();
+        if (e.key === 'ArrowLeft') move.addScaledVector(right, d); if (e.key === 'ArrowRight') move.addScaledVector(right, -d);
+        if (e.key === 'ArrowUp') move.addScaledVector(up, -d); if (e.key === 'ArrowDown') move.addScaledVector(up, d);
+        controls.target.add(move); camera.position.add(move); controls.update(); e.preventDefault(); return;
+      }
+      sph.setFromVector3(off);
+      if (e.key === 'ArrowLeft') sph.theta -= step; if (e.key === 'ArrowRight') sph.theta += step;
+      if (e.key === 'ArrowUp') sph.phi = Math.max(0.01, sph.phi - step); if (e.key === 'ArrowDown') sph.phi = Math.min(Math.PI - 0.01, sph.phi + step);
+      off.setFromSpherical(sph);
+    } else return;
+    e.preventDefault();
+    camera.position.copy(controls.target).add(off); controls.update();
+  });
 
   addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); render();
