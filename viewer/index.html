@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PsetCheck 3D</title>
+<script type="importmap">
+  { "imports": { "three": "./lib/three.module.js" } }
+</script>
+<style>
+  /* colours of the app's "noir" theme (themes.py); model colours = the red/green written into the checked IFC */
+  :root { --bg:#0B0B0C; --panel:#151517; --border:#26262A; --ink:#F2F2F2; --muted:#8C8C90;
+          --pass:#2FA35B; --fail:#D9412F; --none:#6E6E74; --accent:#FF8AD8; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+               font: 13px/1.4 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; overflow:hidden; }
+  #scene { position:absolute; inset:0; }
+  .bar { position:absolute; top:12px; left:12px; right:12px; display:flex; gap:8px; align-items:center; pointer-events:none; }
+  .chip { pointer-events:auto; background:var(--panel); border:1px solid var(--border); border-radius:999px;
+          padding:6px 12px; font-size:12px; color:var(--muted); white-space:nowrap; }
+  .chip b { color:var(--ink); font-weight:600; }
+  button.chip { cursor:pointer; color:var(--ink); }
+  button.chip.on { background:var(--accent); border-color:var(--accent); color:#0B0B0C; }
+  button.chip:hover { border-color:var(--accent); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin:0 4px 0 2px; vertical-align:0; }
+  .spacer { flex:1; }
+  #panel { position:absolute; top:60px; right:12px; bottom:12px; width:320px; background:var(--panel);
+           border:1px solid var(--border); border-radius:18px; padding:18px; overflow:auto; display:none; }
+  #panel h2 { margin:0 0 2px; font-size:16px; font-weight:600; }
+  #panel .meta { color:var(--muted); font-size:11px; font-family: ui-monospace, 'IBM Plex Mono', Consolas, monospace; word-break:break-all; }
+  .status { display:inline-block; margin:12px 0 8px; padding:3px 10px; border-radius:999px; font-weight:600; font-size:12px; color:#fff; }
+  .rule { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-top:1px solid var(--border); font-size:12px; }
+  .rule span:last-child { text-align:right; font-weight:600; }
+  .ok { color:var(--pass); } .bad { color:var(--fail); }
+  #close { position:absolute; top:10px; right:12px; border:0; background:none; font-size:18px; cursor:pointer; color:var(--muted); }
+  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px; color:var(--muted); }
+  #progress { width:240px; height:4px; background:var(--border); border-radius:2px; overflow:hidden; }
+  #progress div { height:100%; width:0; background:var(--accent); transition:width .1s; }
+  .hint { position:absolute; left:12px; bottom:12px; font-size:11px; color:var(--muted); }
+</style>
+</head>
+<body>
+  <div id="scene"></div>
+  <div id="loading"><div id="loadtext">Loading model …</div><div id="progress"><div></div></div></div>
+
+  <div class="bar">
+    <span class="chip" id="stats">–</span>
+    <span class="chip"><span class="dot" style="background:var(--fail)"></span>FAIL <b id="nfail">0</b></span>
+    <span class="chip"><span class="dot" style="background:var(--pass)"></span>PASS <b id="npass">0</b></span>
+    <span class="spacer"></span>
+    <button class="chip" id="onlyfail">Only failures</button>
+    <button class="chip" id="fit">Fit view</button>
+  </div>
+
+  <div id="panel"><button id="close" title="Close">×</button><div id="info"></div></div>
+  <div class="hint">Rotate: left mouse · Pan: right mouse · Zoom: wheel · Click an element for its results</div>
+
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>

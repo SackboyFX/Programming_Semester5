@@ -1,10 +1,15 @@
 from nicegui import ui, app, run
 import ifcopenshell
 import ifcopenshell.util.element
-from checker import Checker, rulecheck, savecheck, summarize, writeback, collect_by_element, element_status
+from checker import Checker, rulecheck, savecheck, summarize, writeback, collect_by_element, element_status, viewer_results
+from fastapi import Response
 import pandas as pd
 import io
 import datetime
+import json
+import time
+import mimetypes
+from pathlib import Path
 from themes import THEMES, theme_css
 
 
@@ -70,6 +75,8 @@ async def runcheck():
     check_button.props("loading")              # spinner on the button while checking
     report_bytes = None                        # old files belong to the old check
     ifc_bytes = None
+    app.state.viewer = {"ifc": None, "json": None}
+    viewer_area.clear()                        # the old 3D view belongs to the old check
 
     # run.io_bound runs the work in a background thread, so the window doesn't freeze meanwhile
     checker = Checker(model, sitelocation)
@@ -133,7 +140,8 @@ async def build_files():
 
     def make_ifc():
         writeback(checker, results)                    # PsetCheck + colours + groups into the model
-        return checker.model.to_string().encode()      # model → text → bytes (the upload, in reverse)
+        viewer = json.dumps(viewer_results(checker, results), default=str)   # small JSON for the 3D view (default=str: numbers from pandas)
+        return checker.model.to_string().encode(), viewer   # model → text → bytes (the upload, in reverse)
 
     check_button.disable()                    # no new check while the model is being written
 
@@ -141,9 +149,11 @@ async def build_files():
     report_button.props(remove="loading")
     report_button.enable()
 
-    ifc_bytes = await run.io_bound(make_ifc)
+    ifc_bytes, viewer_json = await run.io_bound(make_ifc)
+    app.state.viewer = {"ifc": ifc_bytes, "json": viewer_json}    # what the two viewer routes hand out
     ifc_button.props(remove="loading")
     ifc_button.enable()
+    show_viewer()
 
     check_button.enable()
     ui.notify("Report and checked IFC are ready", type="positive")
@@ -155,6 +165,46 @@ def download_report():
 
 def download_ifc():
     ui.download.content(ifc_bytes, ifc_name.removesuffix(".ifc") + "_checked.ifc")
+
+
+#3D view: the viewer (folder viewer/, JavaScript) runs in the browser and loads the checked IFC from the two routes below.
+#It is much faster than drawing in Python: web-ifc reads the IFC as WebAssembly, three.js draws it on the graphics card.
+def show_viewer():
+    viewer_area.clear()
+    with viewer_area:
+        section_title("06", "3D view")
+        ui.label("Red = rule failed, green = all passed. Click an element to see its rules.").classes("pc-muted text-sm")
+        stamp = int(time.time())     # new address after every check, so the browser doesn't show the old model from its cache
+        ui.element("iframe").props(f'src="/viewer/index.html?v={stamp}"').classes("pc-card w-full").style(
+            f"height:640px; border:1px solid {T['border']}; border-radius:{T['radius']}; padding:0; overflow:hidden")
+
+
+#The viewer asks for two files: the checked IFC and the results JSON.
+#NiceGUI runs this whole script again for every browser window, each time with fresh variables.
+#So the files are kept in app.state (one place shared by all runs) and the routes are only registered by the first run.
+def setup_viewer_routes():
+    app.state.viewer = {"ifc": None, "json": None}
+
+    #The viewer's own files (HTML, JavaScript, WebAssembly). Windows sometimes knows .js as text/plain, which browsers refuse for modules
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("application/wasm", ".wasm")
+    app.add_static_files("/viewer", Path(__file__).parent / "viewer")
+
+    #no-store: always the newest check, never a cached copy
+    @app.get("/viewer-data/model.ifc")
+    def viewer_model():
+        data = app.state.viewer["ifc"]
+        if data is None:
+            return Response(status_code=404)
+        #"identity" = not compressed: NiceGUI would otherwise gzip the big IFC on every request (seconds, and useless on your own PC)
+        return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "no-store", "Content-Encoding": "identity"})
+
+    @app.get("/viewer-data/results.json")
+    def viewer_data():
+        data = app.state.viewer["json"]
+        if data is None:
+            return Response(status_code=404)
+        return Response(data, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
 #Show the full result table of one rule in table_area
@@ -231,6 +281,7 @@ with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
     #Empty boxes, filled after a check
     results_area = ui.column().classes("w-full gap-3")    # key figures, summary, downloads, rule picker
     table_area = ui.column().classes("w-full")            # full table of the picked rule
+    viewer_area = ui.column().classes("w-full gap-3")     # 3D view, filled when the checked IFC is ready
 
 report_button = None    # created in show_results()
 ifc_button = None
@@ -239,5 +290,7 @@ ifc_button = None
 
 ####################################################  Setup #########################################################################################
 
+if not hasattr(app.state, "viewer"):    # only the first run (see setup_viewer_routes)
+    setup_viewer_routes()
 app.native.settings['ALLOW_DOWNLOADS'] = True
 ui.run(native=True, title="PsetCheck")

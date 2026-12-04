@@ -413,6 +413,19 @@ def writeback(checker, rulecheck_results, pset_name="PsetCheck", colour=True, gr
     return len(collected)
 
 
+def viewer_results(checker, rulecheck_results):
+    """The results for the 3D viewer: {expressID: {"n": name, "c": IFC class, "g": GUID, "s": status, "r": {rule: result}}}.
+
+    expressID = the element's number in the IFC file (#123), which is also what the viewer gets when you click an element.
+    """
+    data = {}
+    for guid, rule_results in collect_by_element(rulecheck_results).items():
+        element = checker.model.by_guid(guid)
+        data[element.id()] = {"n": element.Name, "c": element.is_a(), "g": guid,
+                              "s": element_status(rule_results), "r": rule_results}
+    return data
+
+
 #Only runs when you start THIS file directly 
 if __name__ == "__main__":
     model = ifcopenshell.open(r"C:\Users\mikek\OneDrive - Hochschule Luzern\Semester 5\DT Programming\Coding Project\Beispiele_IfcOpenShell_Pandas SW4\25.011_GoBau.ifc")
