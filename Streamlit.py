@@ -106,9 +106,9 @@ def show_results():
         # key figures
         with ui.row().classes("w-full gap-4 no-wrap"):
             kpi("Elements checked", len(statuses), T["ink"])
+            kpi("Rules", len(results), T.get("rules_colour", T["accent2"]))
             kpi("Passed", len(statuses) - failed, T["pass"])
             kpi("Failed", failed, T["fail"])
-            kpi("Rules", len(results), T.get("rules_colour", T["accent2"]))
 
         # summary: one row per rule
         with ui.card().classes("pc-card w-full p-0"):
