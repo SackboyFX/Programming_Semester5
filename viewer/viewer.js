@@ -150,8 +150,10 @@ async function main() {
   controls.screenSpacePanning = true;
   controls.rotateSpeed = 0.9;
   // OrbitControls turns Shift + rotate into pan by itself; Ctrl must become zoom, so swap the button before it sees the event
+  // plain right drag = our own orbit around the point under the cursor (below); Shift = pan, Ctrl = zoom stay with OrbitControls
   renderer.domElement.addEventListener('pointerdown', (e) => {
-    controls.mouseButtons.RIGHT = (e.ctrlKey || e.metaKey) && !e.shiftKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
+    controls.mouseButtons.RIGHT = e.shiftKey ? THREE.MOUSE.ROTATE /* OrbitControls: Shift + rotate = pan */
+      : (e.ctrlKey || e.metaKey) ? THREE.MOUSE.DOLLY : -1;
   }, { capture: true });
   renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
   // Draw only when something changed (camera moved, click, toggle) instead of 60 times a second: saves CPU/GPU
@@ -320,31 +322,47 @@ async function main() {
   sel.onchange = () => { rule = sel.value; sel.classList.toggle('on', !!rule); applyFilter(); };
   window.__psetcheck.rules = rules;
 
-  // Keyboard like Rhino: arrows rotate, Shift + arrows pan, Page Up / Down zoom, Home = zoom extents
-  const sph = new THREE.Spherical(), off = new THREE.Vector3();
-  addEventListener('keydown', (e) => {
-    const step = THREE.MathUtils.degToRad(5);
-    off.copy(camera.position).sub(controls.target);
-    if (e.key === 'Home') { fit(); return; }
-    if (e.key === 'PageUp' || e.key === 'PageDown') {
-      off.multiplyScalar(e.key === 'PageUp' ? 0.85 : 1 / 0.85);
-    } else if (e.key.startsWith('Arrow')) {
-      if (e.shiftKey) {
-        const d = off.length() * 0.05, right = new THREE.Vector3(), up = new THREE.Vector3();
-        camera.matrix.extractBasis(right, up, new THREE.Vector3());
-        const move = new THREE.Vector3();
-        if (e.key === 'ArrowLeft') move.addScaledVector(right, d); if (e.key === 'ArrowRight') move.addScaledVector(right, -d);
-        if (e.key === 'ArrowUp') move.addScaledVector(up, -d); if (e.key === 'ArrowDown') move.addScaledVector(up, d);
-        controls.target.add(move); camera.position.add(move); controls.update(); e.preventDefault(); return;
-      }
-      sph.setFromVector3(off);
-      if (e.key === 'ArrowLeft') sph.theta -= step; if (e.key === 'ArrowRight') sph.theta += step;
-      if (e.key === 'ArrowUp') sph.phi = Math.max(0.01, sph.phi - step); if (e.key === 'ArrowDown') sph.phi = Math.min(Math.PI - 0.01, sph.phi + step);
-      off.setFromSpherical(sph);
-    } else return;
-    e.preventDefault();
-    camera.position.copy(controls.target).add(off); controls.update();
+  // Orbit around the point under the cursor: right-click on the model and that spot becomes the pivot.
+  // Turntable like Rhino: left/right turns around the vertical axis, up/down tilts around the screen's horizontal axis.
+  const UP = new THREE.Vector3(0, 1, 0), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), tmpV = new THREE.Vector3();
+  const pivotDot = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xFF8AD8, depthTest: false }));
+  pivotDot.renderOrder = 10; pivotDot.visible = false; scene.add(pivotDot);
+  let orbit = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (e.button !== 2 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects(Object.values(meshes).filter((m) => m.visible), false)[0];
+    const pivot = hit ? hit.point.clone() : controls.target.clone();
+    orbit = { x: e.clientX, y: e.clientY, pivot };
+    pivotDot.position.copy(pivot); pivotDot.scale.setScalar(camera.position.distanceTo(pivot) * 0.006); pivotDot.visible = true;
+    renderer.domElement.setPointerCapture(e.pointerId); render();
   });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (!orbit) return;
+    const k = 2 * Math.PI / renderer.domElement.clientHeight * 0.9;
+    const yaw = -(e.clientX - orbit.x) * k, pitch = -(e.clientY - orbit.y) * k;
+    orbit.x = e.clientX; orbit.y = e.clientY;
+    const right = tmpV.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    qa.setFromAxisAngle(UP, yaw); qb.setFromAxisAngle(right, pitch);
+    const q = qa.clone().multiply(qb);
+    // don't tilt over the top or below the bottom (would flip the view)
+    const newUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion).applyQuaternion(q);
+    if (newUp.y < 0.02) q.copy(qa);
+    const P = orbit.pivot;
+    camera.position.sub(P).applyQuaternion(q).add(P);
+    controls.target.sub(P).applyQuaternion(q).add(P);
+    camera.quaternion.premultiply(q);
+    // keep the horizon level: no sideways roll, ever (removes tiny rounding drift too)
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    camera.up.set(0, 1, 0); camera.lookAt(tmpV.copy(camera.position).add(fwd));
+    pivotDot.scale.setScalar(camera.position.distanceTo(P) * 0.006);
+    render();
+  });
+  const endOrbit = () => { if (!orbit) return; orbit = null; pivotDot.visible = false; controls.update(); render(); };
+  renderer.domElement.addEventListener('pointerup', endOrbit);
+  renderer.domElement.addEventListener('pointercancel', endOrbit);
+  addEventListener('keydown', (e) => { if (e.key === 'Home') fit(); });
 
   addEventListener('resize', () => {
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); render();
