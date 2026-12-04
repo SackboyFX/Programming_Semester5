@@ -268,7 +268,7 @@ with ui.header().classes("pc-header items-center py-3"):
 with ui.column().classes("w-full max-w-5xl mx-auto px-6 py-6 gap-2"):
 
     #Step 1: the two uploads side by side
-    section_title("01", "Files")
+    section_title("01", "Upload files")
     with ui.row().classes("w-full gap-4 no-wrap"):
         with step_card("IFC", "Model", "The IFC to check"):
             ui.upload(on_upload=load_ifc, on_rejected=reject_ifc, auto_upload=True
