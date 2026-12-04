@@ -168,7 +168,12 @@ async function main() {
 
     geometry.setIndex(new THREE.BufferAttribute(b.idx.view(), 1));
     setBounds(geometry, b.pos.view());
-    materials[key] = new THREE.MeshLambertMaterial({ color: COLOURS[key], side: THREE.DoubleSide, transparent: false, flatShading: true });
+    // colour per vertex, so the view can be recoloured by a single rule without rebuilding the meshes
+    const col = new Uint8Array(b.ids.n * 3), c = new THREE.Color(COLOURS[key]);
+    for (let i = 0; i < col.length; i += 3) { col[i] = c.r * 255; col[i + 1] = c.g * 255; col[i + 2] = c.b * 255; }
+    geometry.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+    geometry.userData.fullIndex = b.idx.view().slice();   // all triangles; filters pick from this copy
+    materials[key] = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, flatShading: true });
     meshes[key] = new THREE.Mesh(geometry, materials[key]);
     meshes[key].userData.ids = b.ids.view();   // expressID per vertex, kept on the CPU only (the GPU never needs it)
     model.add(meshes[key]);
@@ -178,7 +183,15 @@ async function main() {
   function fit() {
     // camera distance so the whole bounding sphere fits into the view
     const box = new THREE.Box3();
-    for (const mesh of Object.values(meshes)) if (mesh.visible) box.expandByObject(mesh);
+    const v = new THREE.Vector3();
+    for (const mesh of Object.values(meshes)) {
+      if (!mesh.visible) continue;
+      const pos = mesh.geometry.attributes.position.array, idx = mesh.geometry.index.array;
+      if (idx.length === mesh.geometry.userData.fullIndex?.length) { box.expandByObject(mesh); continue; }
+      const b = new THREE.Box3();
+      for (let i = 0; i < idx.length; i++) { const o = idx[i] * 3; b.expandByPoint(v.set(pos[o], pos[o + 1], pos[o + 2])); }
+      box.union(b.applyMatrix4(mesh.matrixWorld));
+    }
     if (box.isEmpty()) box.setFromObject(model);
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const r = sphere.radius || 10;
@@ -208,6 +221,7 @@ async function main() {
   const highlightMat = new THREE.MeshBasicMaterial({ color: 0xFF8AD8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   let highlight = null, down = null;
 
+  const activeRule = () => ($('rule') ? $('rule').value : '');
   function showElement(id) {
     if (highlight) { model.remove(highlight); highlight.geometry.dispose(); highlight = null; }
     if (id == null) { $('panel').style.display = 'none'; render(); return; }
@@ -231,7 +245,7 @@ async function main() {
     } else {
       const ok = r.s === 'PASS';
       const rules = Object.entries(r.r).map(([rule, res]) =>
-        `<div class="rule"><span>${esc(rule)}</span><span class="${res === 'PASS' ? 'ok' : 'bad'}">${esc(res)}</span></div>`).join('');
+        `<div class="rule${rule === activeRule() ? ' sel' : ''}"><span>${esc(rule)}</span><span class="${res === 'PASS' ? 'ok' : 'bad'}">${esc(res)}</span></div>`).join('');
       $('info').innerHTML = `<h2>${esc(r.n || 'no name')}</h2><div class="meta">${esc(r.c)} · ${esc(r.g)}</div>
         <div class="status" style="background:${ok ? 'var(--pass)' : 'var(--fail)'}">${esc(r.s)}</div>${rules}`;
     }
@@ -251,18 +265,60 @@ async function main() {
   $('close').onclick = () => showElement(null);
   $('fit').onclick = fit;
 
-  // Filter: show everything, or only one status — the other colour disappears completely
-  let shown = 'all';
+  // Filter: status (all / only pass / only fail) and optionally one rule.
+  // With a rule chosen, colours and filter follow that rule's result; elements the rule does not apply to are grey.
+  const rules = [...new Set(Object.values(results).flatMap((r) => Object.keys(r.r || {})))]
+    .sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+  const sel = $('rule');
+  for (const r of rules) { const o = document.createElement('option'); o.value = r; o.textContent = r; sel.appendChild(o); }
+  let shown = 'all', rule = '';
+  const RGB = Object.fromEntries(Object.entries(COLOURS).map(([k, v]) => { const c = new THREE.Color(v); return [k, [c.r * 255, c.g * 255, c.b * 255]]; }));
+  const keyCache = new Map();
+  const keyOf = (id) => {
+    let k = keyCache.get(id);
+    if (k === undefined) {
+      const r = results[id];
+      if (!rule) k = statusKey(r);
+      else { const v = r && r.r ? r.r[rule] : undefined; k = v === undefined ? 'NONE' : v === 'PASS' ? 'PASS' : 'FAIL'; }
+      keyCache.set(id, k);
+    }
+    return k;
+  };
+  let bvhTimer = null;
+  function applyFilter() {
+    keyCache.clear();
+    for (const mesh of Object.values(meshes)) {
+      const g = mesh.geometry, ids = mesh.userData.ids, full = g.userData.fullIndex, col = g.attributes.color.array;
+      for (let v = 0; v < ids.length; v++) { const c = RGB[keyOf(ids[v])]; col[v * 3] = c[0]; col[v * 3 + 1] = c[1]; col[v * 3 + 2] = c[2]; }
+      g.attributes.color.needsUpdate = true;
+      let idx;
+      if (shown === 'all') idx = full.slice();
+      else {
+        idx = new Uint32Array(full.length); let n = 0;
+        for (let i = 0; i < full.length; i += 3) {
+          if (keyOf(ids[full[i]]) !== shown) continue;
+          idx[n++] = full[i]; idx[n++] = full[i + 1]; idx[n++] = full[i + 2];
+        }
+        idx = idx.slice(0, n);
+      }
+      g.disposeBoundsTree?.();
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      mesh.visible = idx.length > 0;
+    }
+    // close the panel if the selected element is now hidden
+    if (highlight && shown !== 'all' && keyOf(window.__psetcheck.lastHit) !== shown) showElement(null);
+    else if (highlight) showElement(window.__psetcheck.lastHit);
+    render();
+    clearTimeout(bvhTimer);   // picking trees are rebuilt after the picture is updated
+    bvhTimer = setTimeout(() => { for (const mesh of Object.values(meshes)) if (mesh.visible) mesh.geometry.computeBoundsTree(); }, 60);
+  }
   document.querySelectorAll('[data-show]').forEach((btn) => btn.onclick = () => {
     shown = btn.dataset.show;
     document.querySelectorAll('[data-show]').forEach((b) => b.classList.toggle('on', b === btn));
-    for (const [key, mesh] of Object.entries(meshes)) mesh.visible = shown === 'all' || key === shown;
-    if (highlight) {   // close the panel if the selected element is now hidden
-      const r = results[window.__psetcheck.lastHit];
-      if (shown !== 'all' && statusKey(r) !== shown) showElement(null);
-    }
-    render();
+    applyFilter();
   });
+  sel.onchange = () => { rule = sel.value; sel.classList.toggle('on', !!rule); applyFilter(); };
+  window.__psetcheck.rules = rules;
 
   // Keyboard like Rhino: arrows rotate, Shift + arrows pan, Page Up / Down zoom, Home = zoom extents
   const sph = new THREE.Spherical(), off = new THREE.Vector3();

@@ -25,6 +25,11 @@
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin:0 4px 0 2px; vertical-align:0; }
   .spacer { flex:1; }
   .seg { display:flex; gap:6px; pointer-events:auto; }
+  select.chip { color:var(--ink); cursor:pointer; font:inherit; font-size:12px; max-width:280px; appearance:none; padding-right:28px;
+    background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238C8C90' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center; }
+  select.chip.on { border-color:var(--accent); }
+  select.chip option { background:var(--panel); color:var(--ink); }
+  .rule.sel { background:#1f1f23; margin:0 -8px; padding:7px 8px; border-radius:8px; }
   #panel { position:absolute; top:60px; right:12px; bottom:12px; width:320px; background:var(--panel);
            border:1px solid var(--border); border-radius:18px; padding:18px; overflow:auto; display:none; }
   #panel h2 { margin:0 0 2px; font-size:16px; font-weight:600; }
@@ -50,6 +55,7 @@
       <button class="chip" data-show="PASS"><span class="dot" style="background:var(--pass)"></span>Only pass</button>
       <button class="chip" data-show="FAIL"><span class="dot" style="background:var(--fail)"></span>Only fail</button>
     </div>
+    <select class="chip" id="rule" title="Filter by one rule"><option value="">All rules</option></select>
     <span class="spacer"></span>
     <button class="chip" id="fit" title="Zoom extents (Home)">Fit view</button>
   </div>
